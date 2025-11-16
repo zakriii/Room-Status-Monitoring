@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RMS Dinamis 8 Tower — Pratinjau & Statistik</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.3.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <style>
+    body { background: #f8f9fb; font-family: 'Segoe UI', Roboto, sans-serif; }
+    header { background: linear-gradient(90deg, #0052cc, #007bff); color: #fff; padding: 15px 20px; border-radius: 0 0 10px 10px; }
+    .summary-wrapper { background: #fff; padding: 6px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.1); }
+    .summary-table { font-size: 0.65rem; text-align:center; width:100%; border-collapse: collapse; }
+    .summary-table th, .summary-table td { padding: 3px 4px; border: 1px solid #dee2e6; }
+    .summary-table th { background: #f1f3f5; font-weight:600; }
+    .summary-cell { border-radius: 4px; color: #fff; font-weight: 600; padding: 2px 4px; display:inline-block; min-width:32px; }
+    #pdfArea { background: #fff; padding: 6px; border-radius: 10px; box-shadow: 0 5px 20px rgba(0,0,0,0.05); }
+    .tower-page { display: none; page-break-after: always; }
+    .tower-page.active { display: block; }
+    .card-unit { border-radius: 6px; text-align: center; padding: 4px 0; line-height: 1.2; font-weight: 700; font-size: 0.9rem; cursor: pointer; }
+    .status-vd { background-color: #ffc107; color:#212529; }
+    .status-vc { background-color: #0dcaf0; color:#fff; }
+    .status-vr { background-color: #198754; color:#fff; }
+    .status-od { background-color: #dc3545; color:#fff; }
+    .status-oc { background-color: #fd7e14; color:#fff; }
+    .status-or { background-color: #6f42c1; color:#fff; }
+    .status-oos { background-color: #6c757d; color:#fff; }
+    .status-ooo { background-color: #000; color:#fff; }
+    .d-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; }
+    h6 { font-size: 0.95rem; margin-bottom: 6px; text-align: center; color:#0d6efd; }
+    .nav-tower { display: flex; justify-content: center; gap: 5px; margin-bottom: 6px; flex-wrap: wrap; }
+    .nav-tower button { padding: 4px 8px; border-radius: 6px; border: none; background: #e9ecef; cursor: pointer; font-weight: 600; font-size:0.85rem; }
+    .nav-tower button.active { background: #0d6efd; color: #fff; }
+    @page { size: A4 portrait; margin: 8mm; }
+    canvas#occupancyChart { max-height: 80px !important; }
+    #exportPDFBtn { margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <header class="d-flex justify-content-between align-items-center">
+    <div>
+      <h5 class="mb-0">🏢 RMS Dinamis 8 Tower</h5>
+      <small>Sistem Manajemen Status Kamar</small>
+    </div>
+    <div class="text-end">
+      <small id="overallOccupancyLabel">Occupancy: 0%</small>
+      <button id="exportPDFBtn" class="btn btn-light btn-sm ms-2">📄 Export PDF</button>
+    </div>
+  </header>
+
+  <main class="container my-3">
+    <div id="pdfArea">
+      <div class="row mb-2">
+        <div class="col-md-4">
+          <div class="summary-wrapper">
+            <table class="summary-table" id="statusSummary">
+              <thead><tr><th>Status</th><th>Jumlah</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="col-md-8">
+          <div class="card p-2">
+            <small class="text-center fw-semibold">Grafik Occupancy per Tower</small>
+            <canvas id="occupancyChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="nav-tower" id="towerNav"></div>
+      <div id="towerPages"></div>
+    </div>
+  </main>
+
+  <script>
+    const TOTAL_TOWERS = 8;
+    const FLOORS = 10;
+    const UNITS_PER_FLOOR = 6;
+    const UNITS_PER_TOWER = FLOORS * UNITS_PER_FLOOR;
+    const allStatuses = ['VD','VC','VR','OD','OC','OR','OOS','OOO'];
+    const occupiedStatuses = ['OD','OC','OR'];
+    const roomDatabase = {};
+    let occupancyChart;
+
+    document.addEventListener('DOMContentLoaded', () => {
+      initData();
+      renderSummary();
+      renderPages();
+      initChart();
+      initNavigation();
+      showTower(1);
+
+      document.getElementById('exportPDFBtn').addEventListener('click', () => {
+        const element = document.getElementById('pdfArea');
+        const opt = { margin: 0.3, filename: 'RMS-Dinamis8Tower.pdf', image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2 }, jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' } };
+        html2pdf().from(element).set(opt).save();
+      });
+    });
+
+    function initData(){
+      for (let i=1;i<=TOTAL_TOWERS;i++){
+        const towerId = `T${i}`;
+        roomDatabase[towerId] = [];
+        for(let f=1; f<=FLOORS; f++){
+          for(let u=1; u<=UNITS_PER_FLOOR; u++){
+            const unit = f*100 + u;
+            const status = allStatuses[Math.floor(Math.random()*allStatuses.length)];
+            roomDatabase[towerId].push({unit, status});
+          }
+        }
+      }
+    }
+
+    function renderSummary(){
+      const tbody = document.querySelector('#statusSummary tbody');
+      tbody.innerHTML = '';
+      const totals = {};
+      allStatuses.forEach(s=>totals[s]=0);
+      Object.values(roomDatabase).flat().forEach(r=>totals[r.status]++);
+      allStatuses.forEach(s=>{
+        const row = document.createElement('tr');
+        row.innerHTML = `<td><span class='summary-cell status-${s.toLowerCase()}'>${s}</span></td><td>${totals[s]}</td>`;
+        tbody.appendChild(row);
+      });
+      updateOverallOccupancy();
+    }
+
+    function renderPages(){
+      const container = document.getElementById('towerPages');
+      container.innerHTML = '';
+      for(let i=1;i<=TOTAL_TOWERS;i++){
+        const towerId = `T${i}`;
+        const page = document.createElement('div');
+        page.className = 'tower-page';
+        page.id = `page-${towerId}`;
+        page.innerHTML = `<h6>${towerId}</h6>`;
+        const grid = document.createElement('div');
+        grid.className = 'd-grid';
+        roomDatabase[towerId].forEach(r=>{
+          const cell = document.createElement('div');
+          cell.className = `card-unit status-${r.status.toLowerCase()}`;
+          cell.innerHTML = `<div>${String(r.unit).padStart(3, '0')}</div><div>${r.status}</div>`;
+          cell.addEventListener('click', () => changeStatus(towerId, r.unit));
+          grid.appendChild(cell);
+        });
+        page.appendChild(grid);
+        container.appendChild(page);
+      }
+    }
+
+    function changeStatus(towerId, unit){
+      const current = roomDatabase[towerId].find(r => r.unit === unit);
+      if(!current) return;
+      const nextIndex = (allStatuses.indexOf(current.status) + 1) % allStatuses.length;
+      current.status = allStatuses[nextIndex];
+      renderPages();
+      renderSummary();
+      updateChart();
+      const towerIndex = parseInt(towerId.substring(1));
+      showTower(towerIndex);
+    }
+
+    function initNavigation(){
+      const nav = document.getElementById('towerNav');
+      for(let i=1;i<=TOTAL_TOWERS;i++){
+        const btn = document.createElement('button');
+        btn.textContent = `Tower ${i}`;
+        btn.onclick = ()=>showTower(i);
+        nav.appendChild(btn);
+      }
+    }
+
+    function showTower(index){
+      document.querySelectorAll('.tower-page').forEach(p=>p.classList.remove('active'));
+      document.getElementById(`page-T${index}`).classList.add('active');
+      document.querySelectorAll('.nav-tower button').forEach((b,i)=>{
+        b.classList.toggle('active', i+1===index);
+      });
+    }
+
+    function initChart(){
+      const ctx = document.getElementById('occupancyChart').getContext('2d');
+      occupancyChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: Array.from({length: TOTAL_TOWERS}, (_,i)=>`T${i+1}`),
+          datasets: [{ label: 'Occupancy (%)', data: Array(TOTAL_TOWERS).fill(0), backgroundColor:'#0d6efd', borderRadius:6 }]
+        },
+        options: { responsive: true, maintainAspectRatio:false, scales: { y: { beginAtZero:true, max:100, ticks:{ callback:(v)=>v+'%' } } }, plugins:{ legend:{display:false} } }
+      });
+      updateChart();
+    }
+
+    function updateChart(){
+      const data = [];
+      for(let i=1;i<=TOTAL_TOWERS;i++){
+        const tower = roomDatabase[`T${i}`];
+        const occ = tower.filter(u=>occupiedStatuses.includes(u.status)).length;
+        const percent = Math.round((occ/UNITS_PER_TOWER)*100);
+        data.push(percent);
+      }
+      occupancyChart.data.datasets[0].data = data;
+      occupancyChart.update();
+    }
+
+    function updateOverallOccupancy(){
+      const allUnits = Object.values(roomDatabase).flat();
+      const occ = allUnits.filter(u=>occupiedStatuses.includes(u.status)).length;
+      const total = TOTAL_TOWERS*UNITS_PER_TOWER;
+      const percent = Math.round((occ/total)*100);
+      document.getElementById('overallOccupancyLabel').textContent = `Occupancy: ${percent}% (${occ}/${total})`;
+    }
+  </script>
+</body>
+</html>
